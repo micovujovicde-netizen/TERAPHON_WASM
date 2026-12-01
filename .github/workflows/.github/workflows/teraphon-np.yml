@@ -1,0 +1,50 @@
+name: TERAPHON NP 01 - live search test
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy separate NP test Worker and perform real search
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: teraphon-np-01
+  cancel-in-progress: false
+jobs:
+  np-search:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Unpack NP 01
+        run: |
+          unzip -q TERAPHON_NP_01.zip -d "$RUNNER_TEMP/np01"
+          test -f "$RUNNER_TEMP/np01/TERAPHON_NP_01/package.json"
+      - name: Install dependencies and test port
+        working-directory: ${{ runner.temp }}/np01/TERAPHON_NP_01
+        run: |
+          npm install --no-audit --no-fund
+          npm test
+          npx --no-install wrangler deploy --dry-run --outdir dist
+      - name: Deploy separate NP Worker
+        if: inputs.deploy
+        working-directory: ${{ runner.temp }}/np01/TERAPHON_NP_01
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare token}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
+          npx --no-install wrangler deploy
+      - name: LIVE YouTube search (not simulated)
+        if: inputs.deploy
+        run: |
+          BASE=https://teraphon-np.micovujovic-de.workers.dev
+          curl -fsS --retry 3 --retry-delay 2 --max-time 20 "$BASE/api/status" | tee status.json
+          curl -sS --max-time 60 --get --data-urlencode 'q=Beethoven Moonlight Sonata' "$BASE/api/search" -o search.json -w 'HTTP %{http_code}\n'
+          cat search.json
+          node --input-type=module -e 'import fs from "node:fs"; const r=JSON.parse(fs.readFileSync("search.json","utf8")); if (!Array.isArray(r.songs) || !r.songs.length || !r.songs.every(s=>/^[A-Za-z0-9_-]{11}$/.test(s.id)&&s.title)) throw Error("No valid live search results"); console.log("Live search returned",r.songs.length,"tracks")'
