@@ -29,35 +29,27 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.11'
 
       - name: Prepare SDK and resources
         run: |
           unzip -q TERA_SOURCE.zip -d "$RUNNER_TEMP/tera"
-
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
-
           MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
-
           if [ ! -x "$MANAGER" ]; then
             MANAGER=$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
           fi
-
           test -x "$MANAGER"
-
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-
           (yes || true) | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null
-
           "$MANAGER" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;35.0.0'
-
           sudo apt-get update
-          sudo apt-get install -y binutils-mingw-w64-x86-64
-
+          sudo apt-get install -y binutils-mingw-w64-x86-64 gcc-mingw-w64-x86-64
+          x86_64-w64-mingw32-gcc --version
+          x86_64-w64-mingw32-windres --version
           sed -i 's|https://repo.maven.apache.org/maven2/|https://maven-central.storage-download.googleapis.com/maven2/|g' "$RUNNER_TEMP/tera/TERA/DEPENDENCIES.tsv"
-
           bash "$RUNNER_TEMP/tera/TERA/fetch-dependencies.sh" "$RUNNER_TEMP/deps"
 
       - name: Build unsigned APK
@@ -67,13 +59,19 @@ jobs:
           gradle -PteraDeps="$RUNNER_TEMP/deps" assembleRelease --no-daemon
           cp build/outputs/apk/release/*-release-unsigned.apk "$GITHUB_WORKSPACE/out/Tera-unsigned.apk"
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TERA-ANDROID
+          path: out/Tera-unsigned.apk
+          if-no-files-found: error
+
       - name: Build Windows EXE with icon
         run: |
           bash "$RUNNER_TEMP/tera/TERA/build-windows.sh" "$RUNNER_TEMP/deps" "$GITHUB_WORKSPACE/out/Tera.exe"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: TERA-1.1
-          path: out/
+          name: TERA-WINDOWS
+          path: out/Tera.exe
           if-no-files-found: error
           
