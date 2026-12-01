@@ -1,0 +1,45 @@
+name: TERA 1.1 BUILD
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [TERA_SOURCE.zip, .github/workflows/tera-build.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: false
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Prepare SDK and resources
+        run: |
+          unzip -q TERA_SOURCE.zip -d "$RUNNER_TEMP/tera"
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          sudo apt-get update
+          sudo apt-get install -y binutils-mingw-w64-x86-64
+          bash "$RUNNER_TEMP/tera/TERA/fetch-dependencies.sh" "$RUNNER_TEMP/deps"
+      - name: Build unsigned APK
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cd "$RUNNER_TEMP/tera/TERA/android"
+          gradle -PteraDeps="$RUNNER_TEMP/deps" assembleRelease --no-daemon
+          cp build/outputs/apk/release/*-release-unsigned.apk "$GITHUB_WORKSPACE/out/Tera-unsigned.apk"
+      - name: Build Windows EXE with icon
+        run: bash "$RUNNER_TEMP/tera/TERA/build-windows.sh" "$RUNNER_TEMP/deps" "$GITHUB_WORKSPACE/out/Tera.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TERA-1.1
+          path: out/
+          if-no-files-found: error
