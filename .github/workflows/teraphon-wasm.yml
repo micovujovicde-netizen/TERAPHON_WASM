@@ -1,90 +1,120 @@
-name: TERAPHON WASM
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
-    inputs:
-      deploy:
-        description: Deploy UI preview to the dedicated teraphon-wasm Worker even if browser tests fail
-        type: boolean
-        default: false
-
+name: TERAPHON COMPLETE
 permissions:
   contents: read
-
 concurrency:
   group: teraphon-wasm-${{ github.ref }}
   cancel-in-progress: false
-
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+    - name: Resolve the WASM source
+      id: source
+      shell: bash
+      run: "set -euo pipefail\nif [[ -f build.gradle.kts && -f wrangler.toml && -f src/wasmJsMain/resources/index.html ]];\
+        \ then\n  echo 'directory=.' >> \"$GITHUB_OUTPUT\"\nelif [[ -f TERAPHON_WASM_SOURCE.zip ]]; then\n  unzip -q TERAPHON_WASM_SOURCE.zip\
+        \ -d \"$RUNNER_TEMP/teraphon-source\"\n  echo \"directory=$RUNNER_TEMP/teraphon-source/TERAPHON_WASM\" >> \"$GITHUB_OUTPUT\"\
+        \nelse\n  echo 'TERAPHON WASM source was not found.' >&2\n  exit 1\nfi\n"
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - uses: gradle/actions/setup-gradle@v4
+    - name: Build Kotlin/Wasm
+      working-directory: ${{ steps.source.outputs.directory }}
+      run: bash ./gradlew wasmJsBrowserDistribution --no-daemon
+    - name: Install browser test dependencies
+      working-directory: ${{ steps.source.outputs.directory }}
+      run: 'npm ci
 
-      - name: Resolve the WASM source
-        id: source
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -f build.gradle.kts && -f wrangler.toml && -f src/wasmJsMain/resources/index.html ]]; then
-            echo 'directory=.' >> "$GITHUB_OUTPUT"
-          elif [[ -f TERAPHON_WASM_SOURCE.zip ]]; then
-            unzip -q TERAPHON_WASM_SOURCE.zip -d "$RUNNER_TEMP/teraphon-source"
-            echo "directory=$RUNNER_TEMP/teraphon-source/TERAPHON_WASM" >> "$GITHUB_OUTPUT"
-          else
-            echo 'TERAPHON WASM source was not found.' >&2
-            exit 1
-          fi
+        npx playwright install --with-deps chromium
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
+        '
+    - name: Test the production Wasm distribution
+      working-directory: ${{ steps.source.outputs.directory }}
+      run: npm test
+    - name: Upload the verified production distribution
+      uses: actions/upload-artifact@v4
+      with:
+        name: TERAPHON_WASM_BROWSER
+        path: ${{ steps.source.outputs.directory }}/build/dist/wasmJs/productionExecutable
+        if-no-files-found: error
+    - name: Deploy the dedicated Cloudflare Worker
+      if: github.ref == 'refs/heads/main'
+      working-directory: ${{ steps.source.outputs.directory }}
+      env:
+        CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      run: npx --yes wrangler@4.40.2 deploy --config wrangler.toml
+    needs: np-search
+  np-search:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+    - name: Unpack NP 01
+      run: 'unzip -q TERAPHON_NP_01.zip -d "$RUNNER_TEMP/np01"
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
+        test -f "$RUNNER_TEMP/np01/TERAPHON_NP_01/package.json"
 
-      - uses: gradle/actions/setup-gradle@v4
+        '
+    - name: Install dependencies and test port
+      working-directory: ${{ runner.temp }}/np01/TERAPHON_NP_01
+      run: 'npm install --no-audit --no-fund
 
-      - name: Build Kotlin/Wasm
-        id: compile
-        working-directory: ${{ steps.source.outputs.directory }}
-        run: bash ./gradlew wasmJsBrowserDistribution --no-daemon
+        npm test
 
-      - name: Upload compiled distribution before browser tests
-        uses: actions/upload-artifact@v4
-        with:
-          name: TERAPHON_WASM_BROWSER
-          path: ${{ steps.source.outputs.directory }}/build/dist/wasmJs/productionExecutable
-          if-no-files-found: error
+        npx --no-install wrangler deploy --dry-run --outdir dist
 
-      - name: Install browser test dependencies
-        working-directory: ${{ steps.source.outputs.directory }}
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
+        '
+    - name: Deploy separate NP Worker
+      if: github.ref == 'refs/heads/main'
+      working-directory: ${{ runner.temp }}/np01/TERAPHON_NP_01
+      env:
+        CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      run: ': "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare token}"
 
-      - name: Test the production Wasm distribution
-        working-directory: ${{ steps.source.outputs.directory }}
-        env:
-          LANG: en_US.UTF-8
-          LC_ALL: en_US.UTF-8
-        run: npm test
+        : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
 
-      - name: Deploy the dedicated Cloudflare UI preview
-        if: ${{ !cancelled() && steps.compile.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy }}
-        working-directory: ${{ steps.source.outputs.directory }}
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          : "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare API token}"
-          : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
-          npx --yes wrangler@4.40.2 deploy --config wrangler.toml --name teraphon-wasm
+        npx --no-install wrangler deploy
+
+        '
+    - name: LIVE YouTube search (not simulated)
+      if: github.ref == 'refs/heads/main'
+      run: 'BASE=https://teraphon-np.micovujovic-de.workers.dev
+
+        curl -fsS --retry 3 --retry-delay 2 --max-time 20 "$BASE/api/status" | tee status.json
+
+        curl -sS --max-time 60 --get --data-urlencode ''q=Beethoven Moonlight Sonata'' "$BASE/api/search" -o search.json -w
+        ''HTTP %{http_code}\n''
+
+        cat search.json
+
+        node --input-type=module -e ''import fs from "node:fs"; const r=JSON.parse(fs.readFileSync("search.json","utf8"));
+        if (!Array.isArray(r.songs) || !r.songs.length || !r.songs.every(s=>/^[A-Za-z0-9_-]{11}$/.test(s.id)&&s.title)) throw
+        Error("No valid live search results"); console.log("Live search returned",r.songs.length,"tracks")''
+
+        '
+    - name: Verify live R2 library
+      run: 'curl -fsS --retry 3 https://teraphon-np.micovujovic-de.workers.dev/api/library -o library.json
+
+        node -e ''const j=require("./library.json"); if(!j.items?.length) throw Error("Empty R2 library"); console.log(j.items.length,"R2
+        playlists")'' '
+'on':
+  push:
+    branches:
+    - main
+    paths:
+    - TERAPHON_WASM_SOURCE.zip
+    - TERAPHON_NP_01.zip
+    - .github/workflows/teraphon-wasm.yml
+  workflow_dispatch: {}
