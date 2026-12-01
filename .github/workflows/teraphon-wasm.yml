@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: Deploy the verified build to the teraphon-wasm Worker
+        description: Deploy UI preview to the dedicated teraphon-wasm Worker even if browser tests fail
         type: boolean
         default: false
 
@@ -53,8 +53,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Build Kotlin/Wasm
+        id: compile
         working-directory: ${{ steps.source.outputs.directory }}
         run: bash ./gradlew wasmJsBrowserDistribution --no-daemon
+
+      - name: Upload compiled distribution before browser tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: TERAPHON_WASM_BROWSER
+          path: ${{ steps.source.outputs.directory }}/build/dist/wasmJs/productionExecutable
+          if-no-files-found: error
 
       - name: Install browser test dependencies
         working-directory: ${{ steps.source.outputs.directory }}
@@ -69,17 +77,14 @@ jobs:
           LC_ALL: en_US.UTF-8
         run: npm test
 
-      - name: Upload the verified production distribution
-        uses: actions/upload-artifact@v4
-        with:
-          name: TERAPHON_WASM_BROWSER
-          path: ${{ steps.source.outputs.directory }}/build/dist/wasmJs/productionExecutable
-          if-no-files-found: error
-
-      - name: Deploy the dedicated Cloudflare Worker
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy
+      - name: Deploy the dedicated Cloudflare UI preview
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy }}
         working-directory: ${{ steps.source.outputs.directory }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4.40.2 deploy --config wrangler.toml
+        run: |
+          set -euo pipefail
+          : "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare API token}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
+          npx --yes wrangler@4.40.2 deploy --config wrangler.toml --name teraphon-wasm
