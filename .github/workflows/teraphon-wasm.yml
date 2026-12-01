@@ -40,6 +40,21 @@ jobs:
     - name: Test the production Wasm distribution
       working-directory: ${{ steps.source.outputs.directory }}
       run: npm test
+    - name: Copy Tera installers into WEB PLAY downloads
+      working-directory: ${{ steps.source.outputs.directory }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        assets=build/dist/wasmJs/productionExecutable
+        source="$GITHUB_WORKSPACE"
+        if [[ -e "$source/Tera.apk" || -e "$source/Tera.exe" ]]; then
+          mkdir -p "$assets/downloads"
+          for installer in Tera.apk Tera.exe; do
+            test -s "$source/$installer"
+            test "$(stat -c%s "$source/$installer")" -le $((25 * 1024 * 1024))
+            cp "$source/$installer" "$assets/downloads/$installer"
+          done
+        fi
     - name: Upload the verified production distribution
       uses: actions/upload-artifact@v4
       with:
@@ -129,6 +144,8 @@ jobs:
     - main
     paths:
     - TERAPHON_WASM_SOURCE.zip
+    - Tera.apk
+    - Tera.exe
     - TERAPHON_NP_01.zip
     - .github/workflows/teraphon-wasm.yml
   workflow_dispatch: {}
