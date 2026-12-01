@@ -64,6 +64,9 @@ jobs:
 
       - name: Test the production Wasm distribution
         working-directory: ${{ steps.source.outputs.directory }}
+        env:
+          LANG: en_US.UTF-8
+          LC_ALL: en_US.UTF-8
         run: npm test
 
       - name: Upload the verified production distribution
