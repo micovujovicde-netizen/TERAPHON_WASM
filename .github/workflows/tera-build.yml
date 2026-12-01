@@ -23,11 +23,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - uses: android-actions/setup-android@v3
       - name: Prepare SDK and resources
         run: |
           unzip -q TERA_SOURCE.zip -d "$RUNNER_TEMP/tera"
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
+          MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$MANAGER" ]; then
+            MANAGER=$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          fi
+          test -x "$MANAGER"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          (yes || true) | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null
+          "$MANAGER" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;35.0.0'
           sudo apt-get update
           sudo apt-get install -y binutils-mingw-w64-x86-64
           bash "$RUNNER_TEMP/tera/TERA/fetch-dependencies.sh" "$RUNNER_TEMP/deps"
@@ -44,4 +53,3 @@ jobs:
           name: TERA-1.1
           path: out/
           if-no-files-found: error
-          
