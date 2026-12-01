@@ -21,10 +21,11 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+
       - name: Resolve the WASM source
         id: source
         shell: bash
@@ -39,31 +40,39 @@ jobs:
             echo 'TERAPHON WASM source was not found.' >&2
             exit 1
           fi
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+
       - uses: gradle/actions/setup-gradle@v4
+
       - name: Build Kotlin/Wasm
         working-directory: ${{ steps.source.outputs.directory }}
         run: bash ./gradlew wasmJsBrowserDistribution --no-daemon
+
       - name: Install browser test dependencies
         working-directory: ${{ steps.source.outputs.directory }}
         run: |
           npm ci
           npx playwright install --with-deps chromium
+
       - name: Test the production Wasm distribution
         working-directory: ${{ steps.source.outputs.directory }}
         run: npm test
+
       - name: Upload the verified production distribution
         uses: actions/upload-artifact@v4
         with:
           name: TERAPHON_WASM_BROWSER
           path: ${{ steps.source.outputs.directory }}/build/dist/wasmJs/productionExecutable
           if-no-files-found: error
+
       - name: Deploy the dedicated Cloudflare Worker
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy
         working-directory: ${{ steps.source.outputs.directory }}
