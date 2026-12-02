@@ -31,7 +31,15 @@ jobs:
         run: |
           set -euo pipefail
           unzip -q TERA_SOURCE.zip -d "$RUNNER_TEMP/tera"
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager=$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          fi
+          test -x "$manager"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          (yes || true) | "$manager" --sdk_root="$sdk" --licenses >/dev/null
+          "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;35.0.0'
           go install github.com/tc-hib/go-winres@v0.3.3
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           curl -fL --retry 3 --output "$RUNNER_TEMP/Receiver-1.10.apk" \
