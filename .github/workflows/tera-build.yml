@@ -1,4 +1,4 @@
-name: TERA 1.1 BUILD
+name: TERA Receiver and Web Player
 
 on:
   workflow_dispatch:
@@ -13,65 +13,53 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version: '1.24'
           cache: false
-
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11'
-
-      - name: Prepare SDK and resources
+          gradle-version: '8.9'
+      - name: Prepare original Receiver and dependencies
+        shell: bash
         run: |
+          set -euo pipefail
           unzip -q TERA_SOURCE.zip -d "$RUNNER_TEMP/tera"
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
-          MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$MANAGER" ]; then
-            MANAGER=$(find "$SDK/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
-          fi
-          test -x "$MANAGER"
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          (yes || true) | "$MANAGER" --sdk_root="$SDK" --licenses >/dev/null
-          "$MANAGER" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;35.0.0'
-          sudo apt-get update
-          sudo apt-get install -y binutils-mingw-w64-x86-64 gcc-mingw-w64-x86-64
-          x86_64-w64-mingw32-gcc --version
-          x86_64-w64-mingw32-windres --version
-          sed -i 's|https://repo.maven.apache.org/maven2/|https://maven-central.storage-download.googleapis.com/maven2/|g' "$RUNNER_TEMP/tera/TERA/DEPENDENCIES.tsv"
-          bash "$RUNNER_TEMP/tera/TERA/fetch-dependencies.sh" "$RUNNER_TEMP/deps"
-
-      - name: Build unsigned APK
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          go install github.com/tc-hib/go-winres@v0.3.3
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          curl -fL --retry 3 --output "$RUNNER_TEMP/Receiver-1.10.apk" \
+            'https://teraphonia.com/teraphon/receivers/downloads/TERAPHON%20RECEIEVER.APK'
+          bash "$RUNNER_TEMP/tera/TERA/fetch-dependencies.sh" "$RUNNER_TEMP/tera-deps"
+      - name: Verify WEB PLAY bridge
+        shell: bash
         run: |
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          cd "$RUNNER_TEMP/tera/TERA/android"
-          gradle -PteraDeps="$RUNNER_TEMP/deps" assembleRelease --no-daemon
-          cp build/outputs/apk/release/*-release-unsigned.apk "$GITHUB_WORKSPACE/out/Tera-unsigned.apk"
-
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/tera-classes"
+          base="$RUNNER_TEMP/tera/TERA"
+          javac --release 11 -cp "$RUNNER_TEMP/tera-deps/*" -d "$RUNNER_TEMP/tera-classes" \
+            "$base"/shared/src/tera/*.java "$base/verification/BridgeTest.java"
+          java -cp "$RUNNER_TEMP/tera-classes:$RUNNER_TEMP/tera-deps/*" tera.BridgeTest
+      - name: Build Android and Windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/tera/TERA"
+          bash "$base/build-android.sh" "$RUNNER_TEMP/tera-deps" "$RUNNER_TEMP/Receiver-1.10.apk" out/Tera-unsigned.apk
+          bash "$base/build-windows.sh" "$RUNNER_TEMP/tera-deps" out/Tera.exe
       - uses: actions/upload-artifact@v4
         with:
           name: TERA-ANDROID
           path: out/Tera-unsigned.apk
           if-no-files-found: error
-
-      - name: Build Windows EXE with icon
-        run: |
-          bash "$RUNNER_TEMP/tera/TERA/build-windows.sh" "$RUNNER_TEMP/deps" "$GITHUB_WORKSPACE/out/Tera.exe"
-
       - uses: actions/upload-artifact@v4
         with:
           name: TERA-WINDOWS
           path: out/Tera.exe
           if-no-files-found: error
-          
