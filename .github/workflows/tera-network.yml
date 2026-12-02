@@ -1,0 +1,67 @@
+name: TERA NETWORK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - TERA_NETWORK_SOURCE.zip
+      - .github/workflows/tera-network.yml
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.9'
+          cache: false
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Resolve and verify TERA NETWORK dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f TERA_NETWORK_SOURCE.zip ]]; then
+            unzip -q TERA_NETWORK_SOURCE.zip -d "$RUNNER_TEMP"
+            source_dir="$RUNNER_TEMP/TERA_NETWORK"
+          else
+            source_dir="$GITHUB_WORKSPACE"
+          fi
+          test -f "$source_dir/verify.sh"
+          echo "source_dir=$source_dir" >> "$GITHUB_ENV"
+          bash "$source_dir/fetch-dependencies.sh" "$RUNNER_TEMP/tera-network-deps"
+          bash "$source_dir/verify.sh" "$RUNNER_TEMP/tera-network-deps"
+      - name: Build Windows x64
+        run: bash "$source_dir/build-windows.sh" "$RUNNER_TEMP/tera-network-deps" "$GITHUB_WORKSPACE/TeraNetwork.exe"
+      - name: Build Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager=$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          fi
+          test -x "$manager"
+          (yes || true) | "$manager" --sdk_root="$sdk" --licenses >/dev/null
+          "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;35.0.0'
+          export ANDROID_HOME="$sdk"
+          gradle -p "$source_dir/android" --no-daemon "-PteraDeps=$RUNNER_TEMP/tera-network-deps" assembleRelease
+          cp "$source_dir/android/app/build/outputs/apk/release/app-release-unsigned.apk" "$GITHUB_WORKSPACE/TeraNetwork-unsigned.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TERA-NETWORK-INSTALLERS
+          path: |
+            TeraNetwork.exe
+            TeraNetwork-unsigned.apk
+          if-no-files-found: error
