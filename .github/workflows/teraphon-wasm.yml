@@ -55,6 +55,11 @@ jobs:
             cp "$source/$installer" "$assets/downloads/$installer"
           done
         fi
+        if [[ -f "$source/TeraNetwork.exe" ]]; then
+          test -s "$source/TeraNetwork.exe"
+          test "$(stat -c%s "$source/TeraNetwork.exe")" -le $((25 * 1024 * 1024))
+          install -Dm644 "$source/TeraNetwork.exe" "$assets/downloads/TeraNetwork.exe"
+        fi
     - name: Upload the verified production distribution
       uses: actions/upload-artifact@v4
       with:
@@ -75,6 +80,31 @@ jobs:
         custom_domain = true
         TOML
         npx --yes wrangler@4.40.2 deploy --config wrangler.toml
+    - name: Verify the published player and Windows download
+      if: github.ref == 'refs/heads/main'
+      shell: bash
+      working-directory: ${{ steps.source.outputs.directory }}
+      run: |
+        set -euo pipefail
+        base=https://play.teraphonia.com
+        local_assets=build/dist/wasmJs/productionExecutable
+        remote=$(mktemp)
+        verify_asset() {
+          local path="$1"
+          for attempt in {1..6}; do
+            if curl -fsS --connect-timeout 10 --max-time 60 "$base/$path?release=$GITHUB_SHA" -o "$remote" &&
+               cmp -s "$local_assets/$path" "$remote"; then
+              echo "Verified $base/$path"
+              return
+            fi
+            sleep 5
+          done
+          echo "Published asset did not match the build at $base/$path." >&2
+          return 1
+        }
+        verify_asset tera-network.js
+        verify_asset teraphon.js
+        verify_asset downloads/TeraNetwork.exe
     needs: np-search
   np-search:
     runs-on: ubuntu-24.04
@@ -146,6 +176,7 @@ jobs:
     - TERAPHON_WASM_SOURCE.zip
     - Tera.apk
     - Tera.exe
+    - TeraNetwork.exe
     - TERAPHON_NP_01.zip
     - .github/workflows/teraphon-wasm.yml
   workflow_dispatch: {}
