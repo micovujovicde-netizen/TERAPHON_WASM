@@ -44,6 +44,8 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           curl -fL --retry 3 --output "$RUNNER_TEMP/Receiver-1.10.apk" \
             'https://teraphonia.com/teraphon/receivers/downloads/TERAPHON%20RECEIEVER.APK'
+          sed -i 's|https://repo.maven.apache.org/maven2/|https://maven-central.storage-download.googleapis.com/maven2/|g' \
+            "$RUNNER_TEMP/tera/TERA/DEPENDENCIES.tsv"
           bash "$RUNNER_TEMP/tera/TERA/fetch-dependencies.sh" "$RUNNER_TEMP/tera-deps"
       - name: Verify WEB PLAY bridge
         shell: bash
