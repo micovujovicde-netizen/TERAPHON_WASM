@@ -1,182 +1,193 @@
+
 name: TERAPHON COMPLETE
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - TERAPHON_WASM_SOURCE.zip
+      - Tera.apk
+      - Tera.exe
+      - TERAPHON_NP_01.zip
+      - .github/workflows/teraphon-wasm.yml
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 concurrency:
   group: teraphon-wasm-${{ github.ref }}
   cancel-in-progress: false
+
 jobs:
   build:
+    needs: np-search
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+
     steps:
-    - uses: actions/checkout@v4
-    - name: Resolve the WASM source
-      id: source
-      shell: bash
-      run: "set -euo pipefail\nif [[ -f build.gradle.kts && -f wrangler.toml && -f\
-        \ src/wasmJsMain/resources/index.html ]]; then\n  echo 'directory=.' >> \"\
-        $GITHUB_OUTPUT\"\nelif [[ -f TERAPHON_WASM_SOURCE.zip ]]; then\n  unzip -q\
-        \ TERAPHON_WASM_SOURCE.zip -d \"$RUNNER_TEMP/teraphon-source\"\n  echo \"\
-        directory=$RUNNER_TEMP/teraphon-source/TERAPHON_WASM\" >> \"$GITHUB_OUTPUT\"\
-        \nelse\n  echo 'TERAPHON WASM source was not found.' >&2\n  exit 1\nfi\n"
-    - uses: actions/setup-java@v4
-      with:
-        distribution: temurin
-        java-version: '21'
-    - uses: actions/setup-node@v4
-      with:
-        node-version: '22'
-    - uses: gradle/actions/setup-gradle@v4
-    - name: Build Kotlin/Wasm
-      working-directory: ${{ steps.source.outputs.directory }}
-      run: bash ./gradlew wasmJsBrowserDistribution --no-daemon
-    - name: Install browser test dependencies
-      working-directory: ${{ steps.source.outputs.directory }}
-      run: 'npm ci
+      - uses: actions/checkout@v4
 
-        npx playwright install --with-deps chromium
+      - name: Resolve the WASM source
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f build.gradle.kts && -f wrangler.toml && -f src/wasmJsMain/resources/index.html ]]; then
+            echo 'directory=.' >> "$GITHUB_OUTPUT"
+          elif [[ -f TERAPHON_WASM_SOURCE.zip ]]; then
+            unzip -q TERAPHON_WASM_SOURCE.zip -d "$RUNNER_TEMP/teraphon-source"
+            echo "directory=$RUNNER_TEMP/teraphon-source/TERAPHON_WASM" >> "$GITHUB_OUTPUT"
+          else
+            echo 'TERAPHON WASM source was not found.' >&2
+            exit 1
+          fi
 
-        '
-    - name: Test the production Wasm distribution
-      working-directory: ${{ steps.source.outputs.directory }}
-      run: npm test
-    - name: Copy Tera installers into WEB PLAY downloads
-      working-directory: ${{ steps.source.outputs.directory }}
-      shell: bash
-      run: |
-        set -euo pipefail
-        assets=build/dist/wasmJs/productionExecutable
-        source="$GITHUB_WORKSPACE"
-        if [[ -e "$source/Tera.apk" || -e "$source/Tera.exe" ]]; then
-          mkdir -p "$assets/downloads"
-          for installer in Tera.apk Tera.exe; do
-            test -s "$source/$installer"
-            test "$(stat -c%s "$source/$installer")" -le $((25 * 1024 * 1024))
-            cp "$source/$installer" "$assets/downloads/$installer"
-          done
-        fi
-        if [[ -f "$source/TeraNetwork.exe" ]]; then
-          test -s "$source/TeraNetwork.exe"
-          test "$(stat -c%s "$source/TeraNetwork.exe")" -le $((25 * 1024 * 1024))
-          install -Dm644 "$source/TeraNetwork.exe" "$assets/downloads/TeraNetwork.exe"
-        fi
-    - name: Upload the verified production distribution
-      uses: actions/upload-artifact@v4
-      with:
-        name: TERAPHON_WASM_BROWSER
-        path: ${{ steps.source.outputs.directory }}/build/dist/wasmJs/productionExecutable
-        if-no-files-found: error
-    - name: Deploy the dedicated Cloudflare Worker
-      if: github.ref == 'refs/heads/main'
-      working-directory: ${{ steps.source.outputs.directory }}
-      env:
-        CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      run: |
-        cat >> wrangler.toml <<'TOML'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
 
-        [[routes]]
-        pattern = "play.teraphonia.com"
-        custom_domain = true
-        TOML
-        npx --yes wrangler@4.40.2 deploy --config wrangler.toml
-    - name: Verify the published player and Windows download
-      if: github.ref == 'refs/heads/main'
-      shell: bash
-      working-directory: ${{ steps.source.outputs.directory }}
-      run: |
-        set -euo pipefail
-        base=https://play.teraphonia.com
-        local_assets=build/dist/wasmJs/productionExecutable
-        remote=$(mktemp)
-        verify_asset() {
-          local path="$1"
-          for attempt in {1..6}; do
-            if curl -fsS --connect-timeout 10 --max-time 60 "$base/$path?release=$GITHUB_SHA" -o "$remote" &&
-               cmp -s "$local_assets/$path" "$remote"; then
-              echo "Verified $base/$path"
-              return
-            fi
-            sleep 5
-          done
-          echo "Published asset did not match the build at $base/$path." >&2
-          return 1
-        }
-        verify_asset tera-network.js
-        verify_asset teraphon.js
-        verify_asset downloads/TeraNetwork.exe
-    needs: np-search
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Kotlin/Wasm
+        working-directory: ${{ steps.source.outputs.directory }}
+        run: bash ./gradlew wasmJsBrowserDistribution --no-daemon
+
+      - name: Install browser test dependencies
+        working-directory: ${{ steps.source.outputs.directory }}
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Test the production Wasm distribution
+        working-directory: ${{ steps.source.outputs.directory }}
+        run: npm test
+
+      - name: Copy Tera installers into WEB PLAY downloads
+        working-directory: ${{ steps.source.outputs.directory }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets=build/dist/wasmJs/productionExecutable
+          source="$GITHUB_WORKSPACE"
+
+          if [[ -e "$source/Tera.apk" || -e "$source/Tera.exe" ]]; then
+            mkdir -p "$assets/downloads"
+            for installer in Tera.apk Tera.exe; do
+              test -s "$source/$installer"
+              test "$(stat -c%s "$source/$installer")" -le $((25 * 1024 * 1024))
+              cp "$source/$installer" "$assets/downloads/$installer"
+            done
+          fi
+
+      - name: Upload the verified production distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: TERAPHON_WASM_BROWSER
+          path: ${{ steps.source.outputs.directory }}/build/dist/wasmJs/productionExecutable
+          if-no-files-found: error
+
+      - name: Deploy the dedicated Cloudflare Worker
+        if: github.ref == 'refs/heads/main'
+        working-directory: ${{ steps.source.outputs.directory }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          cat >> wrangler.toml <<'TOML'
+
+          [[routes]]
+          pattern = "play.teraphonia.com"
+          custom_domain = true
+          TOML
+
+          npx --yes wrangler@4.40.2 deploy --config wrangler.toml
+
+      - name: Verify the published player
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        working-directory: ${{ steps.source.outputs.directory }}
+        run: |
+          set -euo pipefail
+          base=https://play.teraphonia.com
+          local_assets=build/dist/wasmJs/productionExecutable
+          remote=$(mktemp)
+
+          verify_asset() {
+            local path="$1"
+            for attempt in {1..6}; do
+              if curl -fsS --connect-timeout 10 --max-time 60 "$base/$path?release=$GITHUB_SHA" -o "$remote" &&
+                 cmp -s "$local_assets/$path" "$remote"; then
+                echo "Verified $base/$path"
+                return
+              fi
+              sleep 5
+            done
+            echo "Published asset did not match the build at $base/$path." >&2
+            return 1
+          }
+
+          verify_asset teraphon.js
+
   np-search:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+
     steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-node@v4
-      with:
-        node-version: '22'
-    - name: Unpack NP 01
-      run: 'unzip -q TERAPHON_NP_01.zip -d "$RUNNER_TEMP/np01"
+      - uses: actions/checkout@v4
 
-        test -f "$RUNNER_TEMP/np01/TERAPHON_NP_01/package.json"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
-        '
-    - name: Install dependencies and test port
-      working-directory: ${{ runner.temp }}/np01/TERAPHON_NP_01
-      run: 'npm install --no-audit --no-fund
+      - name: Unpack NP 01
+        run: |
+          unzip -q TERAPHON_NP_01.zip -d "$RUNNER_TEMP/np01"
+          test -f "$RUNNER_TEMP/np01/TERAPHON_NP_01/package.json"
 
-        npm test
+      - name: Install dependencies and test port
+        working-directory: ${{ runner.temp }}/np01/TERAPHON_NP_01
+        run: |
+          npm install --no-audit --no-fund
+          npm test
+          npx --no-install wrangler deploy --dry-run --outdir dist
 
-        npx --no-install wrangler deploy --dry-run --outdir dist
+      - name: Deploy separate NP Worker
+        if: github.ref == 'refs/heads/main'
+        working-directory: ${{ runner.temp }}/np01/TERAPHON_NP_01
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare token}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
+          npx --no-install wrangler deploy
 
-        '
-    - name: Deploy separate NP Worker
-      if: github.ref == 'refs/heads/main'
-      working-directory: ${{ runner.temp }}/np01/TERAPHON_NP_01
-      env:
-        CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      run: ': "${CLOUDFLARE_API_TOKEN:?Missing Cloudflare token}"
+      - name: LIVE YouTube search (not simulated)
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: |
+          BASE=https://teraphon-np.micovujovic-de.workers.dev
 
-        : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
+          curl -fsS --retry 3 --retry-delay 2 --max-time 20 "$BASE/api/status" | tee status.json
 
-        npx --no-install wrangler deploy
+          curl -sS --max-time 60 --get --data-urlencode 'q=ABBA Dancing Queen' "$BASE/api/search" -o search.json -w 'HTTP %{http_code}\n'
 
-        '
-    - name: LIVE YouTube search (not simulated)
-      if: github.ref == 'refs/heads/main'
-      run: 'BASE=https://teraphon-np.micovujovic-de.workers.dev
+          cat search.json
 
-        curl -fsS --retry 3 --retry-delay 2 --max-time 20 "$BASE/api/status" | tee
-        status.json
+          node --input-type=module -e 'import fs from "node:fs"; const r=JSON.parse(fs.readFileSync("search.json","utf8")); if (!Array.isArray(r.songs) || !r.songs.length || !r.songs.every(s=>/^[A-Za-z0-9_-]{11}$/.test(s.id)&&s.title)) throw Error("No valid live search results"); console.log("Live search returned",r.songs.length,"tracks")'
 
-        curl -sS --max-time 60 --get --data-urlencode ''q=ABBA Dancing Queen'' "$BASE/api/search"
-        -o search.json -w ''HTTP %{http_code}\n''
+      - name: Verify live R2 library
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: |
+          curl -fsS --retry 3 https://teraphon-np.micovujovic-de.workers.dev/api/library -o library.json
 
-        cat search.json
-
-        node --input-type=module -e ''import fs from "node:fs"; const r=JSON.parse(fs.readFileSync("search.json","utf8"));
-        if (!Array.isArray(r.songs) || !r.songs.length || !r.songs.every(s=>/^[A-Za-z0-9_-]{11}$/.test(s.id)&&s.title))
-        throw Error("No valid live search results"); console.log("Live search returned",r.songs.length,"tracks")''
-
-        '
-      continue-on-error: true
-    - name: Verify live R2 library
-      run: 'curl -fsS --retry 3 https://teraphon-np.micovujovic-de.workers.dev/api/library
-        -o library.json
-
-        node -e ''const j=require("./library.json"); if(!j.items?.length) throw Error("Empty
-        R2 library"); console.log(j.items.length,"R2 playlists")'' '
-      continue-on-error: true
-      if: github.ref == 'refs/heads/main'
-'on':
-  push:
-    branches:
-    - main
-    paths:
-    - TERAPHON_WASM_SOURCE.zip
-    - Tera.apk
-    - Tera.exe
-    - TeraNetwork.exe
-    - TERAPHON_NP_01.zip
-    - .github/workflows/teraphon-wasm.yml
-  workflow_dispatch: {}
+          node -e 'const j=require("./library.json"); if(!j.items?.length) throw Error("Empty R2 library"); console.log(j.items.length,"R2 playlists")'
+          
